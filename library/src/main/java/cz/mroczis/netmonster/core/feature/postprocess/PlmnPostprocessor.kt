@@ -100,8 +100,8 @@ class PlmnPostprocessor : ICellPostprocessor {
 
         override fun processGsm(cell: CellGsm) = dictionary[NetworkGeneration.GSM]?.let { plmns ->
             val subscriptionPlmns = plmns.filter { it.subscriptionId == cell.subscriptionId }
-            if (subscriptionPlmns.size == 1) {
-                val network = subscriptionPlmns[0].network
+            val network = subscriptionPlmns.onlyNetwork()
+            if (network != null) {
                 cell.copy(
                     network = network,
                     band = cell.band?.let { BandTableGsm.map(it.arfcn, mcc = network.mcc) }
@@ -151,6 +151,13 @@ class PlmnPostprocessor : ICellPostprocessor {
             } ?: getFirstPlmnIfOnly(cell) { cell.copy(network = it) }
 
         /**
+         * Network all entries agree on, null when there are more of them. One network has an entry for every channel
+         * (or LAC) it was seen on, so number of entries says nothing.
+         */
+        private fun List<PlmnNetwork>.onlyNetwork(): Network? =
+            map { it.network }.distinct().singleOrNull()
+
+        /**
          * Searches for a PLMN using primarily network generation (2G, 3G, ...)
          * If there are multiple candidates for given network generation (e.g. Dual SIM, both connected to 4G) then channel number
          * is used to find correct PLMN.
@@ -167,12 +174,8 @@ class PlmnPostprocessor : ICellPostprocessor {
         ): Network? =
             dictionary[gen]?.let { plmns ->
                 val subscriptionPlmns = plmns.filter { it.subscriptionId == subscriptionId }
-                if (subscriptionPlmns.size == 1) {
-                    subscriptionPlmns[0].network
-                } else if (channel != null) {
+                subscriptionPlmns.onlyNetwork() ?: channel?.let {
                     subscriptionPlmns.find { it.channelNumber == onInterceptChannel(it, channel) }?.network
-                } else {
-                    null
                 }
             }
 
@@ -190,11 +193,7 @@ class PlmnPostprocessor : ICellPostprocessor {
                 callback.invoke(dictionary.values.first()[0].network)
             } else if (allowSubscriptionOverride != null && dictionary[allowSubscriptionOverride] != null) {
                 val subEntries = dictionary[allowSubscriptionOverride]!!.filter { it.subscriptionId == cell.subscriptionId }
-                if (subEntries.size == 1) {
-                    callback.invoke(subEntries[0].network)
-                } else {
-                    cell
-                }
+                subEntries.onlyNetwork()?.let(callback) ?: cell
             } else {
                 cell
             }

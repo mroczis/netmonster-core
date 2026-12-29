@@ -1,13 +1,16 @@
 package cz.mroczis.netmonster.core.feature.postprocess
 
+import cz.mroczis.netmonster.core.db.BandTableNr
 import cz.mroczis.netmonster.core.model.Network
 import cz.mroczis.netmonster.core.model.cell.CellGsm
 import cz.mroczis.netmonster.core.model.cell.CellLte
+import cz.mroczis.netmonster.core.model.cell.CellNr
 import cz.mroczis.netmonster.core.model.cell.ICell
 import cz.mroczis.netmonster.core.model.connection.NoneConnection
 import cz.mroczis.netmonster.core.model.connection.PrimaryConnection
 import cz.mroczis.netmonster.core.model.signal.SignalGsm
 import cz.mroczis.netmonster.core.model.signal.SignalLte
+import cz.mroczis.netmonster.core.model.signal.SignalNr
 import io.kotlintest.shouldBe
 import io.kotlintest.specs.FreeSpec
 
@@ -132,6 +135,51 @@ class PlmnPostprocessorTest : FreeSpec({
         val networks = result.map { it.network }.distinct()
         networks.distinct().size shouldBe 3 // 23001, 23002, null
 
+    }
+
+    fun nr(plmn: String?, pci: Int, arfcn: Int, nci: Long? = null, serving: Boolean = false, sub: Int = 4) = CellNr(
+        network = plmn?.let { Network.map(it) },
+        nci = nci,
+        tac = null,
+        pci = pci,
+        band = BandTableNr.map(arfcn),
+        signal = SignalNr(null, null, null, -100, -11, 8, null),
+        connectionStatus = if (serving) PrimaryConnection() else NoneConnection(),
+        subscriptionId = sub,
+        timestamp = null,
+    )
+
+    "NR neighbours on other channels, the only network known from two of them" {
+        val result = postprocessor.postprocess(
+            listOf(
+                nr("23002", pci = 862, arfcn = 362650, nci = 14857355664, serving = true),
+                nr("23002", pci = 480, arfcn = 152690, nci = 14857355744),
+                nr(null, pci = 687, arfcn = 362650),
+                nr(null, pci = 322, arfcn = 152690),
+                nr(null, pci = 713, arfcn = 644640),
+                nr(null, pci = 100, arfcn = 644640),
+                // The other SIM
+                nr("23001", pci = 193, arfcn = 635232, serving = true, sub = 2),
+                nr(null, pci = 277, arfcn = 154570, sub = 2),
+            )
+        )
+
+        result.filter { it.subscriptionId == 4 }.map { it.network }.distinct() shouldBe listOf(Network.map("23002"))
+        result.filter { it.subscriptionId == 2 }.map { it.network }.distinct() shouldBe listOf(Network.map("23001"))
+    }
+
+    "NR neighbours of two networks are told apart by channel" {
+        val result = postprocessor.postprocess(
+            listOf(
+                nr("23002", pci = 1, arfcn = 362650, serving = true),
+                nr("23001", pci = 2, arfcn = 154570),
+                nr(null, pci = 3, arfcn = 154570),
+                nr(null, pci = 4, arfcn = 644640),
+            )
+        )
+
+        result[2].network shouldBe Network.map("23001")
+        result[3].network shouldBe null
     }
 
 })
